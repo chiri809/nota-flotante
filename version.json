@@ -1,7 +1,7 @@
 {
-  "version": "2.0.2",
+  "version": "2.0.3",
   "descarga": "https://github.com/chiri809/nota-flotante/releases/latest/download/CompraDeOroLive.exe",
   "archivo": "https://github.com/chiri809/nota-flotante/releases/latest/download/CompraDeOroLive.exe",
-  "sha256": "65af9a588ac998a0787a2ed0c2aa32bd1035bb0ff822ff4c95865b62999e21e5",
-  "notas": "Prueba de actualizacion: la barra muestra la version."
+  "sha256": "6b17e2f4ae5f81703756171e5cc954cb0fbbdec522d0a46ae3326475fbd670e1",
+  "notas": "Titulos ORO en dorado y negrita."
 }
