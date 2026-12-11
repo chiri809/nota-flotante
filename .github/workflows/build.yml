@@ -2,7 +2,10 @@ name: Compilar y publicar el .exe
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths:
+      - 'nota_flotante.pyw'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
@@ -37,10 +40,24 @@ jobs:
           Set-Content -Path dist\CompraDeOroLive.exe.sha256 -Value $h -NoNewline -Encoding ascii
           Write-Host "SHA256: $h"
 
+      - name: Leer la versión
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path nota_flotante.pyw -Pattern '^APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
       - name: Publicar en Releases
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/CompraDeOroLive.exe dist/CompraDeOroLive.exe.sha256 --title "Compra de Oro live ${{ github.ref_name }}" --notes "Descarga CompraDeOroLive.exe y abrelo."
+          $tag = "v${{ steps.ver.outputs.version }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/CompraDeOroLive.exe dist/CompraDeOroLive.exe.sha256 --clobber
+          } else {
+            gh release create $tag dist/CompraDeOroLive.exe dist/CompraDeOroLive.exe.sha256 --target ${{ github.sha }} --title "Compra de Oro live $tag" --notes "Descarga CompraDeOroLive.exe y abrelo."
+          }

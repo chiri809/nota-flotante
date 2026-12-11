@@ -18,8 +18,7 @@ Si Windows muestra "Windows protegió su PC": **Más información → Ejecutar d
 - Avisa en la propia barra cuando hay una versión nueva y la instala con un clic.
 
 ## Publicar una versión nueva
-1. Cambiar `APP_VERSION` en `nota_flotante.pyw` y subir los cambios.
-2. Crear una etiqueta `vX.Y.Z`: GitHub compila el `.exe` y lo publica en Releases.
-3. Poner la versión nueva y el SHA256 en `version.json`.
+1. Cambiar `APP_VERSION` en `nota_flotante.pyw` y subir los cambios a `main`: GitHub compila el `.exe` y lo publica en Releases (etiqueta `vX.Y.Z`).
+2. Poner la versión nueva y el SHA256 en `version.json`.
 
 Configuración local (por PC): `%LOCALAPPDATA%\CompraDeOroLive\config.json`.
