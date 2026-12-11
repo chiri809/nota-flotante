@@ -5,22 +5,27 @@ Compra de Oro live — barra horizontal con resultados de un Google Sheet.
 - Barra de lado a lado de la pantalla (arriba o abajo), siempre encima de otras ventanas.
 - Botón "Encima: SÍ/NO" para activar o desactivar el "siempre encima".
 - Botón "—" para minimizar (en modo encima se hace una pastilla pequeña; sin encima se minimiza a la barra de tareas).
-- Avisa cuando hay una versión nueva (si config.json tiene "update_url").
+- Avisa cuando hay una versión nueva y la instala con un clic (descarga, reemplaza y se reinicia sola).
 - Clic derecho sobre la barra: menú con más opciones.
 """
+import ast
 import csv
 import io
 import json
 import os
+import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from datetime import datetime
 
 NOMBRE_APP = "Compra de Oro live"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 UPDATE_URL = "https://raw.githubusercontent.com/chiri809/nota-flotante/main/version.json"
 CARPETA = os.path.dirname(os.path.abspath(sys.argv[0]))
 CONFIG_PATH = os.path.join(CARPETA, "config.json")
@@ -105,7 +110,7 @@ def hay_version_nueva(remota, local=APP_VERSION):
 
 
 def obtener_info_update(url):
-    """Devuelve (version, enlace_descarga, notas) leyendo un JSON publicado."""
+    """Devuelve (version, enlace_descarga, notas, archivo_programa) leyendo un JSON publicado."""
     req = urllib.request.Request(
         url, headers={"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "application/json"}
     )
@@ -114,7 +119,46 @@ def obtener_info_update(url):
     ver = str(data.get("version") or data.get("tag_name") or "")
     link = data.get("descarga") or data.get("html_url") or ""
     notas = data.get("notas") or data.get("body") or ""
-    return ver, link, notas
+    archivo = data.get("archivo") or ""
+    return ver, link, notas, archivo
+
+
+def descargar_programa(archivo_url, ruta_script):
+    """Descarga el programa nuevo, lo valida y reemplaza el actual (deja copia .bak).
+    Devuelve la versión instalada."""
+    req = urllib.request.Request(archivo_url, headers={"User-Agent": "NotaFlotante/" + APP_VERSION})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        datos = r.read(2_000_000)
+    src = datos.decode("utf-8-sig")
+    ast.parse(src)  # que sea Python válido
+    m = re.search(r'^APP_VERSION = "([^"]+)"', src, re.M)
+    if not m or "def main(" not in src:
+        raise ValueError("el archivo no es el programa")
+    if not hay_version_nueva(m.group(1)):
+        raise ValueError("no es una versión más nueva")
+    nuevo = ruta_script + ".nuevo"
+    with open(nuevo, "w", encoding="utf-8", newline="") as f:
+        f.write(src)
+    try:
+        shutil.copyfile(ruta_script, ruta_script + ".bak")
+    except Exception:
+        pass
+    os.replace(nuevo, ruta_script)
+    return m.group(1)
+
+
+def reiniciar_programa(ruta_script):
+    """Abre otra copia del programa (espera a que esta se cierre)."""
+    exe = sys.executable
+    if os.path.basename(exe).lower() == "python.exe":
+        alt = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.exists(alt):
+            exe = alt
+    flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [exe, ruta_script, "--reiniciado"],
+        cwd=os.path.dirname(ruta_script), creationflags=flags, close_fds=True,
+    )
 
 
 def cargar_config():
@@ -136,14 +180,20 @@ def guardar_config(cfg):
         pass
 
 
-def instancia_unica():
-    """Evita abrir dos barras a la vez. Devuelve el socket (hay que mantenerlo) o None."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.bind(("127.0.0.1", 47653))
-        return s
-    except OSError:
-        return None
+def instancia_unica(espera=0):
+    """Evita abrir dos barras a la vez. Devuelve el socket (hay que mantenerlo) o None.
+    Con espera > 0 reintenta ese tiempo (se usa al reiniciar tras una actualización)."""
+    limite = time.time() + espera
+    while True:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", 47653))
+            return s
+        except OSError:
+            s.close()
+            if time.time() >= limite:
+                return None
+            time.sleep(0.5)
 
 
 def area_trabajo(raiz):
@@ -167,7 +217,7 @@ def main():
     import tkinter as tk
     from tkinter import simpledialog
 
-    candado = instancia_unica()
+    candado = instancia_unica(15 if "--reiniciado" in sys.argv else 0)
     if candado is None:
         return  # ya hay una barra abierta
 
@@ -205,7 +255,7 @@ def main():
     # Los títulos antiguos de versiones anteriores se reemplazan por el nombre nuevo
     titulo_barra = cfg["titulo"] if cfg["titulo"] not in ("Compra de Oro", "Resultados", "") else NOMBRE_APP
 
-    estado = {"datos": None, "update_link": "", "update_ver": ""}
+    estado = {"datos": None, "update_link": "", "update_ver": "", "update_archivo": "", "actualizando": False}
 
     # ---- contenedor principal (barra) ----
     contenedor = tk.Frame(raiz, bg=BG)
@@ -234,7 +284,7 @@ def main():
     lbl_estado = tk.Label(der, text="Cargando...", bg=BG, fg=MUTED, font=F_CHICO)
     lbl_estado.pack(side="right", padx=(4, 6))
     lbl_update = tk.Label(der, text="", bg=BG, fg=ACENTO, font=F_NEG, cursor="hand2")
-    lbl_update.bind("<Button-1>", lambda e: abrir_descarga())
+    lbl_update.bind("<Button-1>", lambda e: clic_update())
 
     def texto_encima():
         if cfg["siempre_encima"]:
@@ -373,10 +423,44 @@ def main():
             except Exception:
                 pass
 
-    def mostrar_update(ver, link, manual):
+    def clic_update():
+        if estado["actualizando"]:
+            return
+        if estado["update_archivo"]:
+            estado["actualizando"] = True
+            lbl_update.config(text="Descargando actualización...")
+            threading.Thread(target=hilo_instalar, daemon=True).start()
+        else:
+            abrir_descarga()
+
+    def hilo_instalar():
+        try:
+            ver = descargar_programa(estado["update_archivo"], os.path.abspath(sys.argv[0]))
+            raiz.after(0, lambda: reiniciar(ver))
+        except Exception as ex:
+            msg = str(ex)[:50]
+            raiz.after(0, lambda: fallo_instalar(msg))
+
+    def reiniciar(ver):
+        lbl_update.config(text="Versión %s instalada. Reiniciando..." % ver)
+        try:
+            reiniciar_programa(os.path.abspath(sys.argv[0]))
+        except Exception as ex:
+            fallo_instalar(str(ex)[:50])
+            return
+        salir()
+
+    def fallo_instalar(msg):
+        estado["actualizando"] = False
+        estado["update_archivo"] = ""  # el siguiente clic abre la descarga en el navegador
+        lbl_estado.config(text="No se pudo actualizar solo (%s)" % msg)
+        lbl_update.config(text="▲ Versión %s: clic para descargar" % estado["update_ver"])
+
+    def mostrar_update(ver, link, archivo, manual):
         if hay_version_nueva(ver):
-            estado["update_link"], estado["update_ver"] = link, ver
-            lbl_update.config(text="▲ Versión %s disponible: clic para descargar" % ver)
+            estado["update_link"], estado["update_ver"], estado["update_archivo"] = link, ver, archivo
+            accion = "actualizar" if archivo else "descargar"
+            lbl_update.config(text="▲ Versión %s disponible: clic para %s" % (ver, accion))
             lbl_update.pack(side="right", padx=(4, 8), before=lbl_estado)
             aplicar_geometria()
         elif manual:
@@ -384,8 +468,8 @@ def main():
 
     def hilo_update(manual):
         try:
-            ver, link, _ = obtener_info_update(cfg.get("update_url") or UPDATE_URL)
-            raiz.after(0, lambda: mostrar_update(ver, link, manual))
+            ver, link, _, archivo = obtener_info_update(cfg.get("update_url") or UPDATE_URL)
+            raiz.after(0, lambda: mostrar_update(ver, link, archivo, manual))
         except Exception:
             if manual:
                 raiz.after(0, lambda: lbl_estado.config(text="No se pudo revisar actualizaciones"))
