@@ -28,7 +28,7 @@ from datetime import datetime
 NOMBRE_APP = "Compra de Oro live"
 # Hoja publicada en la web con los precios (ya viene cargada, no se pide al instalar)
 URL_HOJA = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSOT0xmPOvQWHSA-Ve-q8grZ6OEV2ERbUlTomyopyGzUUZlry3lGpbTsQSYt5LAI58VjY952jIaLBeD/pubhtml?gid=535281062&single=true"
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 # Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
 UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
 FROZEN = getattr(sys, "frozen", False)  # True cuando corre como .exe
@@ -103,6 +103,11 @@ def extraer(filas, cfg):
         for f in range(t["fila_inicio"], t["fila_fin"] + 1)
     ]
     return superior, tabla
+
+
+def con_signo(v):
+    """Antepone $ si el texto es un número (3,892.80 -> $3,892.80)."""
+    return "$" + v if re.fullmatch(r"-?[\d.,]+", v or "") else v
 
 
 def version_tupla(v):
@@ -422,6 +427,10 @@ def main():
         tk.Frame(izq, bg=MUTED, width=1).pack(side="left", fill="y", padx=9, pady=5)
 
     def dibujar(superior, tabla):
+        superior = list(superior)
+        if len(superior) > 1:
+            superior[1] = con_signo(superior[1])  # precio de la onza
+        tabla = [list(f[:-1]) + [con_signo(f[-1])] if f else f for f in tabla]  # precios por quilate
         for w in izq.winfo_children():
             w.destroy()
         marca(izq, titulo_barra, F_NEG, FG).pack(side="left", pady=3)
