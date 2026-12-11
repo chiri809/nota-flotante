@@ -26,7 +26,9 @@ import webbrowser
 from datetime import datetime
 
 NOMBRE_APP = "Compra de Oro live"
-APP_VERSION = "2.0.0"
+# Hoja publicada en la web con los precios (ya viene cargada, no se pide al instalar)
+URL_HOJA = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSOT0xmPOvQWHSA-Ve-q8grZ6OEV2ERbUlTomyopyGzUUZlry3lGpbTsQSYt5LAI58VjY952jIaLBeD/pubhtml?gid=535281062&single=true"
+APP_VERSION = "2.0.1"
 # Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
 UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
 FROZEN = getattr(sys, "frozen", False)  # True cuando corre como .exe
@@ -276,6 +278,8 @@ def cargar_config():
                 cfg.update(json.load(f))
         except Exception:
             pass
+    if not cfg.get("url"):
+        cfg["url"] = URL_HOJA
     return cfg
 
 
