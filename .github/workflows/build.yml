@@ -1,0 +1,46 @@
+name: Compilar y publicar el .exe
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar PyInstaller
+        run: pip install pyinstaller
+
+      - name: Compilar
+        run: pyinstaller --onefile --noconsole --name CompraDeOroLive nota_flotante.pyw
+
+      - name: Probar el .exe (arranca Tk y la lógica)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\CompraDeOroLive.exe -ArgumentList '--probar' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "La autoprueba fallo con codigo $($p.ExitCode)" }
+
+      - name: Calcular SHA256
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist\CompraDeOroLive.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path dist\CompraDeOroLive.exe.sha256 -Value $h -NoNewline -Encoding ascii
+          Write-Host "SHA256: $h"
+
+      - name: Publicar en Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/CompraDeOroLive.exe dist/CompraDeOroLive.exe.sha256 --title "Compra de Oro live ${{ github.ref_name }}" --notes "Descarga CompraDeOroLive.exe y abrelo."

@@ -10,6 +10,7 @@ Compra de Oro live — barra horizontal con resultados de un Google Sheet.
 """
 import ast
 import csv
+import hashlib
 import io
 import json
 import os
@@ -25,10 +26,13 @@ import webbrowser
 from datetime import datetime
 
 NOMBRE_APP = "Compra de Oro live"
-APP_VERSION = "1.2.1"
+APP_VERSION = "2.0.0"
 # Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
 UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
-CARPETA = os.path.dirname(os.path.abspath(sys.argv[0]))
+FROZEN = getattr(sys, "frozen", False)  # True cuando corre como .exe
+RUTA_PROGRAMA = os.path.abspath(sys.executable if FROZEN else sys.argv[0])
+CARPETA = os.path.dirname(RUTA_PROGRAMA)
+DIR_INSTALACION = os.path.join(os.environ.get("LOCALAPPDATA") or CARPETA, "CompraDeOroLive")
 CONFIG_PATH = os.path.join(CARPETA, "config.json")
 
 CONFIG_POR_DEFECTO = {
@@ -112,27 +116,54 @@ def hay_version_nueva(remota, local=APP_VERSION):
 
 def pedir(url):
     """Prepara la petición; con api.github.com pide el contenido del archivo tal cual."""
-    headers = {"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "application/json"}
+    headers = {"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "*/*"}
     if "api.github.com" in url:
         headers["Accept"] = "application/vnd.github.raw+json"
     return urllib.request.Request(url, headers=headers)
 
 
 def obtener_info_update(url):
-    """Devuelve (version, enlace_descarga, notas, archivo_programa) leyendo un JSON publicado."""
+    """Lee el JSON publicado y devuelve un dict: version, descarga, notas, archivo, sha256."""
     with urllib.request.urlopen(pedir(url), timeout=20) as r:
         data = json.loads(r.read().decode("utf-8-sig"))
-    ver = str(data.get("version") or data.get("tag_name") or "")
-    link = data.get("descarga") or data.get("html_url") or ""
-    notas = data.get("notas") or data.get("body") or ""
-    archivo = data.get("archivo") or ""
-    return ver, link, notas, archivo
+    return {
+        "version": str(data.get("version") or data.get("tag_name") or ""),
+        "descarga": data.get("descarga") or data.get("html_url") or "",
+        "notas": data.get("notas") or data.get("body") or "",
+        "archivo": data.get("archivo") or "",
+        "sha256": str(data.get("sha256") or "").strip().lower(),
+    }
 
 
-def descargar_programa(archivo_url, ruta_script):
-    """Descarga el programa nuevo, lo valida y reemplaza el actual (deja copia .bak).
-    Devuelve la versión instalada."""
-    with urllib.request.urlopen(pedir(archivo_url), timeout=30) as r:
+def descargar_programa(info, ruta):
+    """Descarga la versión nueva, la valida y reemplaza el programa actual.
+    Devuelve la versión instalada. En .exe se guarda el anterior como .viejo."""
+    if FROZEN:
+        with urllib.request.urlopen(pedir(info["archivo"]), timeout=180) as r:
+            datos = r.read(80_000_000)
+        if datos[:2] != b"MZ" or len(datos) < 2_000_000:
+            raise ValueError("el archivo no es el programa")
+        sha = info.get("sha256") or ""
+        if sha and hashlib.sha256(datos).hexdigest() != sha:
+            raise ValueError("la descarga está dañada")
+        if not hay_version_nueva(info.get("version", "")):
+            raise ValueError("no es una versión más nueva")
+        nuevo, viejo = ruta + ".nuevo", ruta + ".viejo"
+        with open(nuevo, "wb") as f:
+            f.write(datos)
+        try:
+            os.remove(viejo)
+        except OSError:
+            pass
+        os.replace(ruta, viejo)  # Windows permite renombrar el .exe que está corriendo
+        try:
+            os.replace(nuevo, ruta)
+        except Exception:
+            os.replace(viejo, ruta)
+            raise
+        return info["version"]
+    # modo .pyw (desarrollo)
+    with urllib.request.urlopen(pedir(info["archivo"]), timeout=30) as r:
         datos = r.read(2_000_000)
     src = datos.decode("utf-8-sig")
     ast.parse(src)  # que sea Python válido
@@ -141,29 +172,100 @@ def descargar_programa(archivo_url, ruta_script):
         raise ValueError("el archivo no es el programa")
     if not hay_version_nueva(m.group(1)):
         raise ValueError("no es una versión más nueva")
-    nuevo = ruta_script + ".nuevo"
+    nuevo = ruta + ".nuevo"
     with open(nuevo, "w", encoding="utf-8", newline="") as f:
         f.write(src)
     try:
-        shutil.copyfile(ruta_script, ruta_script + ".bak")
+        shutil.copyfile(ruta, ruta + ".bak")
     except Exception:
         pass
-    os.replace(nuevo, ruta_script)
+    os.replace(nuevo, ruta)
     return m.group(1)
 
 
-def reiniciar_programa(ruta_script):
-    """Abre otra copia del programa (espera a que esta se cierre)."""
-    exe = sys.executable
-    if os.path.basename(exe).lower() == "python.exe":
-        alt = os.path.join(os.path.dirname(exe), "pythonw.exe")
-        if os.path.exists(alt):
-            exe = alt
+def lanzar(cmd, cwd):
+    """Abre otro proceso sin ventana de consola y sin heredar el entorno de PyInstaller."""
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env.pop("_MEIPASS2", None)
     flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
     subprocess.Popen(
-        [exe, ruta_script, "--reiniciado"],
-        cwd=os.path.dirname(ruta_script), creationflags=flags, close_fds=True,
+        cmd, cwd=cwd, env=env, creationflags=flags, close_fds=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
+
+
+def reiniciar_programa(ruta):
+    """Abre otra copia del programa (espera a que esta se cierre)."""
+    if FROZEN:
+        cmd = [ruta, "--reiniciado"]
+    else:
+        exe = sys.executable
+        if os.path.basename(exe).lower() == "python.exe":
+            alt = os.path.join(os.path.dirname(exe), "pythonw.exe")
+            if os.path.exists(alt):
+                exe = alt
+        cmd = [exe, ruta, "--reiniciado"]
+    lanzar(cmd, os.path.dirname(ruta))
+
+
+def es_instalado():
+    return os.path.normcase(os.path.realpath(CARPETA)) == os.path.normcase(os.path.realpath(DIR_INSTALACION))
+
+
+def crear_accesos(exe):
+    """Accesos directos en el Escritorio y en Inicio (arranca con Windows)."""
+    exe_q = exe.replace("'", "''")
+    carpeta_q = os.path.dirname(exe).replace("'", "''")
+    ps = (
+        "$ws = New-Object -ComObject WScript.Shell;"
+        "foreach ($d in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('Desktop'))) {"
+        " Remove-Item (Join-Path $d 'Nota Flotante.lnk') -ErrorAction SilentlyContinue;"
+        " $l = $ws.CreateShortcut((Join-Path $d 'Compra de Oro live.lnk'));"
+        " $l.TargetPath = '%s'; $l.WorkingDirectory = '%s'; $l.Save() }" % (exe_q, carpeta_q)
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+        creationflags=0x08000000, timeout=90,  # sin ventana
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def instalar_y_abrir():
+    """Primera ejecución del .exe descargado: se copia a AppData, crea accesos y abre la barra."""
+    import tkinter as tk
+    from tkinter import messagebox
+
+    raiz = tk.Tk()
+    raiz.withdraw()
+    try:
+        os.makedirs(DIR_INSTALACION, exist_ok=True)
+        destino = os.path.join(DIR_INSTALACION, "CompraDeOroLive.exe")
+        if os.path.exists(destino):
+            try:
+                viejo = destino + ".viejo"
+                if os.path.exists(viejo):
+                    os.remove(viejo)
+                os.replace(destino, viejo)
+            except OSError:
+                pass
+        shutil.copyfile(RUTA_PROGRAMA, destino)
+        # traer la configuración de la versión anterior (.pyw) para no volver a pegar el enlace
+        cfg_nuevo = os.path.join(DIR_INSTALACION, "config.json")
+        cfg_viejo = os.path.join(os.environ.get("LOCALAPPDATA", ""), "NotaFlotante", "config.json")
+        if not os.path.exists(cfg_nuevo) and os.path.exists(cfg_viejo):
+            shutil.copyfile(cfg_viejo, cfg_nuevo)
+        crear_accesos(destino)
+        lanzar([destino], DIR_INSTALACION)
+        messagebox.showinfo(
+            NOMBRE_APP,
+            "Instalado. La barra ya aparece en pantalla, hay un acceso directo en el Escritorio "
+            "y se abrirá sola al encender la PC.\n\nSi ya tenías la barra abierta, ciérrala con la X "
+            "y ábrela de nuevo desde el acceso directo.",
+        )
+    except Exception as ex:
+        messagebox.showerror(NOMBRE_APP, "No se pudo instalar: %s" % ex)
+    raiz.destroy()
 
 
 def cargar_config():
@@ -222,9 +324,18 @@ def main():
     import tkinter as tk
     from tkinter import simpledialog
 
+    if FROZEN and not es_instalado() and "--sin-instalar" not in sys.argv:
+        instalar_y_abrir()
+        return
+
     candado = instancia_unica(15 if "--reiniciado" in sys.argv else 0)
     if candado is None:
         return  # ya hay una barra abierta
+    for resto in (RUTA_PROGRAMA + ".viejo", RUTA_PROGRAMA + ".nuevo"):
+        try:
+            os.remove(resto)
+        except OSError:
+            pass
 
     cfg = cargar_config()
     raiz = tk.Tk()
@@ -260,7 +371,7 @@ def main():
     # Los títulos antiguos de versiones anteriores se reemplazan por el nombre nuevo
     titulo_barra = cfg["titulo"] if cfg["titulo"] not in ("Compra de Oro", "Resultados", "") else NOMBRE_APP
 
-    estado = {"datos": None, "update_link": "", "update_ver": "", "update_archivo": "", "actualizando": False}
+    estado = {"datos": None, "update_link": "", "update_ver": "", "update_archivo": "", "update_info": None, "actualizando": False}
 
     # ---- contenedor principal (barra) ----
     contenedor = tk.Frame(raiz, bg=BG)
@@ -440,7 +551,7 @@ def main():
 
     def hilo_instalar():
         try:
-            ver = descargar_programa(estado["update_archivo"], os.path.abspath(sys.argv[0]))
+            ver = descargar_programa(estado["update_info"], RUTA_PROGRAMA)
             raiz.after(0, lambda: reiniciar(ver))
         except Exception as ex:
             msg = str(ex)[:50]
@@ -449,7 +560,7 @@ def main():
     def reiniciar(ver):
         lbl_update.config(text="Versión %s instalada. Reiniciando..." % ver)
         try:
-            reiniciar_programa(os.path.abspath(sys.argv[0]))
+            reiniciar_programa(RUTA_PROGRAMA)
         except Exception as ex:
             fallo_instalar(str(ex)[:50])
             return
@@ -461,9 +572,11 @@ def main():
         lbl_estado.config(text="No se pudo actualizar solo (%s)" % msg)
         lbl_update.config(text="▲ Versión %s: clic para descargar" % estado["update_ver"])
 
-    def mostrar_update(ver, link, archivo, manual):
+    def mostrar_update(info, manual):
+        ver, archivo = info["version"], info["archivo"]
         if hay_version_nueva(ver):
-            estado["update_link"], estado["update_ver"], estado["update_archivo"] = link, ver, archivo
+            estado["update_link"], estado["update_ver"] = info["descarga"], ver
+            estado["update_archivo"], estado["update_info"] = archivo, info
             accion = "actualizar" if archivo else "descargar"
             lbl_update.config(text="▲ Versión %s disponible: clic para %s" % (ver, accion))
             lbl_update.pack(side="right", padx=(4, 8), before=lbl_estado)
@@ -473,8 +586,8 @@ def main():
 
     def hilo_update(manual):
         try:
-            ver, link, _, archivo = obtener_info_update(cfg.get("update_url") or UPDATE_URL)
-            raiz.after(0, lambda: mostrar_update(ver, link, archivo, manual))
+            info = obtener_info_update(cfg.get("update_url") or UPDATE_URL)
+            raiz.after(0, lambda: mostrar_update(info, manual))
         except Exception:
             if manual:
                 raiz.after(0, lambda: lbl_estado.config(text="No se pudo revisar actualizaciones"))
@@ -523,6 +636,20 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--probar" in sys.argv:
+        # Autoprueba (la usa la compilación automática): ¿arranca Tk y funciona la lógica?
+        try:
+            import tkinter as _tk
+
+            _r = _tk.Tk()
+            _r.update_idletasks()
+            _r.destroy()
+            _ok = extraer([["x"] * 6 for _ in range(20)], CONFIG_POR_DEFECTO)
+            sys.exit(0 if _ok else 3)
+        except SystemExit:
+            raise
+        except Exception:
+            sys.exit(2)
     try:
         main()
     except Exception:
