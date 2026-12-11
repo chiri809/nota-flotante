@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title Instalador - Nota Flotante
+title Instalador - Compra de Oro live
 set "ORIGEN=%~dp0"
 set "DESTINO=%LOCALAPPDATA%\NotaFlotante"
 
 echo ============================================
-echo   Nota Flotante - Instalador
+echo   Compra de Oro live - Instalador
 echo ============================================
 echo.
 
@@ -39,13 +39,14 @@ REM 3) Accesos directos: Escritorio y Inicio (para que arranque con la PC)
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
  "$ws = New-Object -ComObject WScript.Shell;" ^
  "foreach ($dest in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('Desktop'))) {" ^
- "  $lnk = $ws.CreateShortcut((Join-Path $dest 'Nota Flotante.lnk'));" ^
+ "  Remove-Item (Join-Path $dest 'Nota Flotante.lnk') -ErrorAction SilentlyContinue;" ^
+ "  $lnk = $ws.CreateShortcut((Join-Path $dest 'Compra de Oro live.lnk'));" ^
  "  $lnk.TargetPath = '%DESTINO%\nota_flotante.pyw';" ^
  "  $lnk.WorkingDirectory = '%DESTINO%';" ^
  "  $lnk.Save() }"
 
 echo.
-echo Listo. Nota Flotante quedo instalada en:
+echo Listo. Compra de Oro live quedo instalada en:
 echo   %DESTINO%
 echo Tiene acceso directo en el Escritorio y arrancara sola al encender la PC.
 echo.

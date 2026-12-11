@@ -1,4 +1,4 @@
-# Nota Flotante
+# Compra de Oro live
 
 Barra para Windows que muestra, en tiempo real, resultados de una hoja de Google Sheets
 (publicada en la web) y se queda encima de las demás ventanas.

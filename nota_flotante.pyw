@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Nota Flotante v1.1 — barra horizontal con resultados de un Google Sheet.
+Compra de Oro live — barra horizontal con resultados de un Google Sheet.
 
 - Barra de lado a lado de la pantalla (arriba o abajo), siempre encima de otras ventanas.
 - Botón "Encima: SÍ/NO" para activar o desactivar el "siempre encima".
@@ -19,7 +19,8 @@ import urllib.request
 import webbrowser
 from datetime import datetime
 
-APP_VERSION = "1.1.1"
+NOMBRE_APP = "Compra de Oro live"
+APP_VERSION = "1.1.2"
 UPDATE_URL = "https://raw.githubusercontent.com/chiri809/nota-flotante/main/version.json"
 CARPETA = os.path.dirname(os.path.abspath(sys.argv[0]))
 CONFIG_PATH = os.path.join(CARPETA, "config.json")
@@ -27,7 +28,7 @@ CONFIG_PATH = os.path.join(CARPETA, "config.json")
 CONFIG_POR_DEFECTO = {
     "url": "",
     "actualizar_cada_segundos": 3600,
-    "titulo": "Compra de Oro",
+    "titulo": "Compra de Oro live",
     # Fila 5, columnas A hasta C
     "fila_superior": {"fila": 5, "columnas": ["A", "B", "C"]},
     # Filas 13 a 18, columnas A y D (la fila 13 es el encabezado)
@@ -173,11 +174,11 @@ def main():
     cfg = cargar_config()
     raiz = tk.Tk()
     raiz.withdraw()
-    raiz.title("Nota Flotante")
+    raiz.title(NOMBRE_APP)
 
     def pedir_url():
         u = simpledialog.askstring(
-            "Nota flotante",
+            NOMBRE_APP,
             "Pega aquí el enlace de tu hoja publicada en la web:",
             parent=raiz,
         )
@@ -200,6 +201,9 @@ def main():
     except Exception:
         pass
     raiz.configure(bg=BG)
+
+    # Los títulos antiguos de versiones anteriores se reemplazan por el nombre nuevo
+    titulo_barra = cfg["titulo"] if cfg["titulo"] not in ("Compra de Oro", "Resultados", "") else NOMBRE_APP
 
     estado = {"datos": None, "update_link": "", "update_ver": ""}
 
@@ -248,7 +252,7 @@ def main():
     def dibujar(superior, tabla):
         for w in izq.winfo_children():
             w.destroy()
-        marca(izq, cfg["titulo"], F_NEG, FG).pack(side="left", pady=3)
+        marca(izq, titulo_barra, F_NEG, FG).pack(side="left", pady=3)
         separador()
         # fila superior: etiqueta, valor, unidad
         for i, v in enumerate(superior):
@@ -402,7 +406,7 @@ def main():
             actualizar()
 
     menu = tk.Menu(raiz, tearoff=0)
-    menu.add_command(label="Nota Flotante v%s" % APP_VERSION, state="disabled")
+    menu.add_command(label="%s v%s" % (NOMBRE_APP, APP_VERSION), state="disabled")
     menu.add_separator()
     menu.add_command(label="Actualizar datos ahora", command=actualizar)
     menu.add_command(label="Buscar actualizaciones del programa", command=lambda: revisar_update(True))
