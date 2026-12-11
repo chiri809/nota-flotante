@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "descarga": "https://raw.githubusercontent.com/chiri809/nota-flotante/main/descargas/NotaFlotante-Instalador.zip",
-  "archivo": "https://raw.githubusercontent.com/chiri809/nota-flotante/main/nota_flotante.pyw",
-  "notas": "Actualizacion con un clic desde la propia barra."
+  "version": "1.2.1",
+  "descarga": "https://github.com/chiri809/nota-flotante/archive/refs/heads/main.zip",
+  "archivo": "https://api.github.com/repos/chiri809/nota-flotante/contents/nota_flotante.pyw",
+  "notas": "Actualizacion con un clic; funciona en redes que bloquean raw.githubusercontent.com."
 }

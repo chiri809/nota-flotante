@@ -25,8 +25,9 @@ import webbrowser
 from datetime import datetime
 
 NOMBRE_APP = "Compra de Oro live"
-APP_VERSION = "1.2.0"
-UPDATE_URL = "https://raw.githubusercontent.com/chiri809/nota-flotante/main/version.json"
+APP_VERSION = "1.2.1"
+# Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
+UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
 CARPETA = os.path.dirname(os.path.abspath(sys.argv[0]))
 CONFIG_PATH = os.path.join(CARPETA, "config.json")
 
@@ -109,12 +110,17 @@ def hay_version_nueva(remota, local=APP_VERSION):
     return bool(remota) and version_tupla(remota) > version_tupla(local)
 
 
+def pedir(url):
+    """Prepara la petición; con api.github.com pide el contenido del archivo tal cual."""
+    headers = {"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "application/json"}
+    if "api.github.com" in url:
+        headers["Accept"] = "application/vnd.github.raw+json"
+    return urllib.request.Request(url, headers=headers)
+
+
 def obtener_info_update(url):
     """Devuelve (version, enlace_descarga, notas, archivo_programa) leyendo un JSON publicado."""
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(pedir(url), timeout=20) as r:
         data = json.loads(r.read().decode("utf-8-sig"))
     ver = str(data.get("version") or data.get("tag_name") or "")
     link = data.get("descarga") or data.get("html_url") or ""
@@ -126,8 +132,7 @@ def obtener_info_update(url):
 def descargar_programa(archivo_url, ruta_script):
     """Descarga el programa nuevo, lo valida y reemplaza el actual (deja copia .bak).
     Devuelve la versión instalada."""
-    req = urllib.request.Request(archivo_url, headers={"User-Agent": "NotaFlotante/" + APP_VERSION})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(pedir(archivo_url), timeout=30) as r:
         datos = r.read(2_000_000)
     src = datos.decode("utf-8-sig")
     ast.parse(src)  # que sea Python válido
