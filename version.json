@@ -1,7 +1,7 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "descarga": "https://github.com/chiri809/nota-flotante/releases/latest/download/CompraDeOroLive.exe",
   "archivo": "https://github.com/chiri809/nota-flotante/releases/latest/download/CompraDeOroLive.exe",
-  "sha256": "76f49b1f11d5aeae4e1a1f80173972205342045e92cb69671f86bc69b5946c04",
-  "notas": "Ahora es un unico .exe: se instala solo y se actualiza con un clic."
+  "sha256": "b3b9a8c1050ee0584cb176156247cb2a699c7e092bb73794e38adc295b1f8e07",
+  "notas": "La hoja ya viene cargada: no pide el enlace."
 }
