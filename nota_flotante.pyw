@@ -28,7 +28,7 @@ from datetime import datetime
 NOMBRE_APP = "Compra de Oro live"
 # Hoja publicada en la web con los precios (ya viene cargada, no se pide al instalar)
 URL_HOJA = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSOT0xmPOvQWHSA-Ve-q8grZ6OEV2ERbUlTomyopyGzUUZlry3lGpbTsQSYt5LAI58VjY952jIaLBeD/pubhtml?gid=535281062&single=true"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 # Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
 UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
 FROZEN = getattr(sys, "frozen", False)  # True cuando corre como .exe
@@ -50,6 +50,7 @@ CONFIG_POR_DEFECTO = {
     "siempre_encima": True,
     "minimizada": False,
     "tamano_texto": 9,
+    "color_oro": "#A67C00",  # color de los títulos ORO 10k, 14k...
     "transparencia": 0.97,
     # Si queda vacío se usa el archivo version.json del repositorio en GitHub
     "update_url": "",
@@ -361,6 +362,7 @@ def main():
         guardar_config(cfg)
 
     BG, FG, MUTED, ACENTO, VERDE = "#FFF3A3", "#2b2b2b", "#6b6000", "#B23A00", "#1B6E2D"
+    COLOR_ORO = cfg["color_oro"]
     T = int(cfg["tamano_texto"])
     F_NORMAL = ("Segoe UI", T)
     F_NEG = ("Segoe UI", T, "bold")
@@ -434,7 +436,7 @@ def main():
             encabezado = filas.pop(0)
             marca(izq, encabezado[-1], F_CHICO, MUTED).pack(side="left", padx=(0, 8), pady=3)
         for fila in filas:
-            marca(izq, fila[0], F_NORMAL, MUTED).pack(side="left", padx=(0, 3), pady=3)
+            marca(izq, fila[0], F_NEG, COLOR_ORO).pack(side="left", padx=(0, 3), pady=3)
             marca(izq, fila[-1], F_NEG, FG).pack(side="left", padx=(0, 14), pady=3)
         lbl_chip.config(text=" %s ▸ " % (superior[1] if len(superior) > 1 and superior[1] else "Oro"))
         aplicar_geometria()
