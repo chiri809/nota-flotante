@@ -28,7 +28,7 @@ from datetime import datetime
 NOMBRE_APP = "Compra de Oro live"
 # Hoja publicada en la web con los precios (ya viene cargada, no se pide al instalar)
 URL_HOJA = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSOT0xmPOvQWHSA-Ve-q8grZ6OEV2ERbUlTomyopyGzUUZlry3lGpbTsQSYt5LAI58VjY952jIaLBeD/pubhtml?gid=535281062&single=true"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 # Se usa la API de GitHub (api.github.com) porque raw.githubusercontent.com está bloqueado en algunas redes
 UPDATE_URL = "https://api.github.com/repos/chiri809/nota-flotante/contents/version.json"
 FROZEN = getattr(sys, "frozen", False)  # True cuando corre como .exe
@@ -518,7 +518,7 @@ def main():
     def ok(datos):
         estado["datos"] = datos
         dibujar(*datos)
-        lbl_estado.config(text="Act. " + datetime.now().strftime("%H:%M"))
+        lbl_estado.config(text="Act. %s · v%s" % (datetime.now().strftime("%H:%M"), APP_VERSION))
         aplicar_geometria()
 
     def error(msg):
