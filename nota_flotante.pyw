@@ -1,0 +1,444 @@
+# -*- coding: utf-8 -*-
+"""
+Nota Flotante v1.1 — barra horizontal con resultados de un Google Sheet.
+
+- Barra de lado a lado de la pantalla (arriba o abajo), siempre encima de otras ventanas.
+- Botón "Encima: SÍ/NO" para activar o desactivar el "siempre encima".
+- Botón "—" para minimizar (en modo encima se hace una pastilla pequeña; sin encima se minimiza a la barra de tareas).
+- Avisa cuando hay una versión nueva (si config.json tiene "update_url").
+- Clic derecho sobre la barra: menú con más opciones.
+"""
+import csv
+import io
+import json
+import os
+import socket
+import sys
+import threading
+import urllib.request
+import webbrowser
+from datetime import datetime
+
+APP_VERSION = "1.1.1"
+UPDATE_URL = "https://raw.githubusercontent.com/chiri809/nota-flotante/main/version.json"
+CARPETA = os.path.dirname(os.path.abspath(sys.argv[0]))
+CONFIG_PATH = os.path.join(CARPETA, "config.json")
+
+CONFIG_POR_DEFECTO = {
+    "url": "",
+    "actualizar_cada_segundos": 3600,
+    "titulo": "Compra de Oro",
+    # Fila 5, columnas A hasta C
+    "fila_superior": {"fila": 5, "columnas": ["A", "B", "C"]},
+    # Filas 13 a 18, columnas A y D (la fila 13 es el encabezado)
+    "tabla": {"fila_inicio": 13, "fila_fin": 18, "columnas": ["A", "D"]},
+    "tabla_con_encabezado": True,
+    "posicion_barra": "arriba",  # "arriba" o "abajo"
+    "siempre_encima": True,
+    "minimizada": False,
+    "tamano_texto": 9,
+    "transparencia": 0.97,
+    # Si queda vacío se usa el archivo version.json del repositorio en GitHub
+    "update_url": "",
+    "revisar_actualizaciones_cada_horas": 6,
+}
+
+
+# ----------------------------- lógica (sin ventana) -----------------------------
+def letra_a_indice(letra):
+    """A->0, B->1, ... Z->25, AA->26"""
+    n = 0
+    for ch in letra.upper():
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+def normalizar_url(url):
+    """Acepta el enlace de 'Publicar en la web' aunque no sea el de CSV."""
+    url = url.strip()
+    if "/pubhtml" in url:
+        url = url.replace("/pubhtml?", "/pub?").replace("/pubhtml", "/pub?")
+        sep = "&" if "?" in url and not url.endswith("?") else ""
+        url = url + sep + "output=csv"
+    elif "/pub" in url and "output=csv" not in url:
+        url = url + ("&" if "?" in url else "?") + "output=csv"
+    return url
+
+
+def descargar_filas(url):
+    req = urllib.request.Request(normalizar_url(url), headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        texto = r.read().decode("utf-8-sig", errors="replace")
+    return list(csv.reader(io.StringIO(texto)))
+
+
+def celda(filas, fila, col_letra):
+    """fila: número de fila de la hoja (1 = primera). Devuelve texto o ''."""
+    try:
+        return " ".join(filas[fila - 1][letra_a_indice(col_letra)].split())
+    except IndexError:
+        return ""
+
+
+def extraer(filas, cfg):
+    fs = cfg["fila_superior"]
+    superior = [celda(filas, fs["fila"], c) for c in fs["columnas"]]
+    t = cfg["tabla"]
+    tabla = [
+        [celda(filas, f, c) for c in t["columnas"]]
+        for f in range(t["fila_inicio"], t["fila_fin"] + 1)
+    ]
+    return superior, tabla
+
+
+def version_tupla(v):
+    partes = []
+    for p in str(v).strip().lstrip("vV").split("."):
+        num = "".join(ch for ch in p if ch.isdigit())
+        partes.append(int(num) if num else 0)
+    return tuple(partes)
+
+
+def hay_version_nueva(remota, local=APP_VERSION):
+    return bool(remota) and version_tupla(remota) > version_tupla(local)
+
+
+def obtener_info_update(url):
+    """Devuelve (version, enlace_descarga, notas) leyendo un JSON publicado."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "NotaFlotante/" + APP_VERSION, "Accept": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read().decode("utf-8-sig"))
+    ver = str(data.get("version") or data.get("tag_name") or "")
+    link = data.get("descarga") or data.get("html_url") or ""
+    notas = data.get("notas") or data.get("body") or ""
+    return ver, link, notas
+
+
+def cargar_config():
+    cfg = dict(CONFIG_POR_DEFECTO)
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg.update(json.load(f))
+        except Exception:
+            pass
+    return cfg
+
+
+def guardar_config(cfg):
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def instancia_unica():
+    """Evita abrir dos barras a la vez. Devuelve el socket (hay que mantenerlo) o None."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 47653))
+        return s
+    except OSError:
+        return None
+
+
+def area_trabajo(raiz):
+    """(izq, arriba, der, abajo) de la pantalla sin la barra de tareas de Windows."""
+    ancho, alto = raiz.winfo_screenwidth(), raiz.winfo_screenheight()
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
+        if abs((rect.right - rect.left) - ancho) <= 4 and rect.bottom - rect.top <= alto:
+            return rect.left, rect.top, rect.right, rect.bottom
+    except Exception:
+        pass
+    return 0, 0, ancho, alto
+
+
+# ----------------------------- ventana -----------------------------
+def main():
+    import tkinter as tk
+    from tkinter import simpledialog
+
+    candado = instancia_unica()
+    if candado is None:
+        return  # ya hay una barra abierta
+
+    cfg = cargar_config()
+    raiz = tk.Tk()
+    raiz.withdraw()
+    raiz.title("Nota Flotante")
+
+    def pedir_url():
+        u = simpledialog.askstring(
+            "Nota flotante",
+            "Pega aquí el enlace de tu hoja publicada en la web:",
+            parent=raiz,
+        )
+        return (u or "").strip()
+
+    if not cfg["url"]:
+        cfg["url"] = pedir_url()
+        if not cfg["url"]:
+            return
+        guardar_config(cfg)
+
+    BG, FG, MUTED, ACENTO, VERDE = "#FFF3A3", "#2b2b2b", "#6b6000", "#B23A00", "#1B6E2D"
+    T = int(cfg["tamano_texto"])
+    F_NORMAL = ("Segoe UI", T)
+    F_NEG = ("Segoe UI", T, "bold")
+    F_CHICO = ("Segoe UI", max(T - 1, 6))
+
+    try:
+        raiz.attributes("-alpha", float(cfg["transparencia"]))
+    except Exception:
+        pass
+    raiz.configure(bg=BG)
+
+    estado = {"datos": None, "update_link": "", "update_ver": ""}
+
+    # ---- contenedor principal (barra) ----
+    contenedor = tk.Frame(raiz, bg=BG)
+    der = tk.Frame(contenedor, bg=BG)
+    der.pack(side="right", padx=(6, 6))  # primero la derecha: así los botones nunca quedan cortados
+    izq = tk.Frame(contenedor, bg=BG)
+    izq.pack(side="left", fill="y", padx=(8, 0))
+
+    # ---- pastilla (minimizada) ----
+    chip = tk.Frame(raiz, bg=BG)
+    lbl_chip = tk.Label(chip, text=" Oro ▸ ", bg=BG, fg=FG, font=F_NEG, cursor="hand2", padx=6, pady=3)
+    lbl_chip.pack()
+
+    # ---- controles de la derecha ----
+    def boton(texto, comando, fuente=F_CHICO, fg=FG):
+        b = tk.Label(der, text=texto, bg=BG, fg=fg, font=fuente, cursor="hand2", padx=5)
+        b.bind("<Button-1>", lambda e: comando())
+        return b
+
+    btn_cerrar = boton("✕", lambda: salir(), F_NORMAL)
+    btn_cerrar.pack(side="right")
+    btn_min = boton("—", lambda: minimizar(), F_NORMAL)
+    btn_min.pack(side="right")
+    btn_encima = boton("", lambda: alternar_encima())
+    btn_encima.pack(side="right", padx=(6, 2))
+    lbl_estado = tk.Label(der, text="Cargando...", bg=BG, fg=MUTED, font=F_CHICO)
+    lbl_estado.pack(side="right", padx=(4, 6))
+    lbl_update = tk.Label(der, text="", bg=BG, fg=ACENTO, font=F_NEG, cursor="hand2")
+    lbl_update.bind("<Button-1>", lambda e: abrir_descarga())
+
+    def texto_encima():
+        if cfg["siempre_encima"]:
+            btn_encima.config(text="Encima: SÍ", fg=VERDE)
+        else:
+            btn_encima.config(text="Encima: NO", fg=MUTED)
+
+    # ---- dibujar datos (parte izquierda) ----
+    def marca(parent, texto, fuente, fg):
+        return tk.Label(parent, text=texto or "-", bg=BG, fg=fg, font=fuente)
+
+    def separador():
+        tk.Frame(izq, bg=MUTED, width=1).pack(side="left", fill="y", padx=9, pady=5)
+
+    def dibujar(superior, tabla):
+        for w in izq.winfo_children():
+            w.destroy()
+        marca(izq, cfg["titulo"], F_NEG, FG).pack(side="left", pady=3)
+        separador()
+        # fila superior: etiqueta, valor, unidad
+        for i, v in enumerate(superior):
+            fuente, color = (F_NEG, FG) if i == 1 else (F_NORMAL, FG if i == 0 else MUTED)
+            marca(izq, v, fuente, color).pack(side="left", padx=(0, 6), pady=3)
+        separador()
+        filas = list(tabla)
+        if cfg.get("tabla_con_encabezado") and filas:
+            encabezado = filas.pop(0)
+            marca(izq, encabezado[-1], F_CHICO, MUTED).pack(side="left", padx=(0, 8), pady=3)
+        for fila in filas:
+            marca(izq, fila[0], F_NORMAL, MUTED).pack(side="left", padx=(0, 3), pady=3)
+            marca(izq, fila[-1], F_NEG, FG).pack(side="left", padx=(0, 14), pady=3)
+        lbl_chip.config(text=" %s ▸ " % (superior[1] if len(superior) > 1 and superior[1] else "Oro"))
+        aplicar_geometria()
+
+    # ---- ventana: modo, tamaño, posición ----
+    def aplicar_geometria():
+        raiz.update_idletasks()
+        izqx, arriba, derx, abajo = area_trabajo(raiz)
+        h = raiz.winfo_reqheight()
+        if cfg["minimizada"] and cfg["siempre_encima"]:
+            w = raiz.winfo_reqwidth()
+            x = derx - w
+        else:
+            w = derx - izqx
+            x = izqx
+        y = arriba if cfg["posicion_barra"] == "arriba" else abajo - h
+        raiz.geometry("%dx%d+%d+%d" % (w, h, x, y))
+
+    def mostrar_segun_estado():
+        if cfg["minimizada"] and cfg["siempre_encima"]:
+            contenedor.pack_forget()
+            chip.pack(fill="both", expand=True)
+        else:
+            chip.pack_forget()
+            contenedor.pack(fill="both", expand=True)
+        aplicar_geometria()
+
+    def aplicar_modo_ventana():
+        """Sin bordes y siempre encima, o ventana normal (con barra de tareas) si Encima = NO."""
+        encima = bool(cfg["siempre_encima"])
+        raiz.withdraw()
+        raiz.overrideredirect(encima)
+        raiz.attributes("-topmost", encima)
+        texto_encima()
+        mostrar_segun_estado()
+        raiz.deiconify()
+        if encima:
+            raiz.lift()
+
+    def alternar_encima():
+        cfg["siempre_encima"] = not cfg["siempre_encima"]
+        guardar_config(cfg)
+        aplicar_modo_ventana()
+
+    def minimizar():
+        if cfg["siempre_encima"]:
+            cfg["minimizada"] = True
+            guardar_config(cfg)
+            mostrar_segun_estado()
+        else:
+            raiz.iconify()
+
+    def restaurar():
+        cfg["minimizada"] = False
+        guardar_config(cfg)
+        mostrar_segun_estado()
+
+    def mover_barra(donde):
+        cfg["posicion_barra"] = donde
+        guardar_config(cfg)
+        aplicar_geometria()
+
+    def salir():
+        try:
+            raiz.destroy()
+        except Exception:
+            pass
+
+    lbl_chip.bind("<Button-1>", lambda e: restaurar())
+
+    # ---- actualizar datos ----
+    def trabajo():
+        try:
+            filas = descargar_filas(cfg["url"])
+            datos = extraer(filas, cfg)
+            raiz.after(0, lambda: ok(datos))
+        except Exception as ex:
+            msg = str(ex)[:50]
+            raiz.after(0, lambda: error(msg))
+
+    def ok(datos):
+        estado["datos"] = datos
+        dibujar(*datos)
+        lbl_estado.config(text="Act. " + datetime.now().strftime("%H:%M"))
+        aplicar_geometria()
+
+    def error(msg):
+        if estado["datos"] is None:
+            dibujar(["Sin datos", "", ""], [["", ""]] * 2)
+        lbl_estado.config(text="Sin conexión · reintento en 5 min")
+        raiz.after(5 * 60 * 1000, actualizar)
+
+    def actualizar():
+        lbl_estado.config(text="Actualizando...")
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def ciclo():
+        actualizar()
+        raiz.after(int(cfg["actualizar_cada_segundos"]) * 1000, ciclo)
+
+    # ---- avisos de versión nueva ----
+    def abrir_descarga():
+        if estado["update_link"]:
+            try:
+                webbrowser.open(estado["update_link"])
+            except Exception:
+                pass
+
+    def mostrar_update(ver, link, manual):
+        if hay_version_nueva(ver):
+            estado["update_link"], estado["update_ver"] = link, ver
+            lbl_update.config(text="▲ Versión %s disponible: clic para descargar" % ver)
+            lbl_update.pack(side="right", padx=(4, 8), before=lbl_estado)
+            aplicar_geometria()
+        elif manual:
+            lbl_estado.config(text="Estás al día (v%s)" % APP_VERSION)
+
+    def hilo_update(manual):
+        try:
+            ver, link, _ = obtener_info_update(cfg.get("update_url") or UPDATE_URL)
+            raiz.after(0, lambda: mostrar_update(ver, link, manual))
+        except Exception:
+            if manual:
+                raiz.after(0, lambda: lbl_estado.config(text="No se pudo revisar actualizaciones"))
+
+    def revisar_update(manual=False):
+        threading.Thread(target=hilo_update, args=(manual,), daemon=True).start()
+
+    def ciclo_update():
+        revisar_update()
+        raiz.after(int(float(cfg["revisar_actualizaciones_cada_horas"]) * 3600 * 1000), ciclo_update)
+
+    # ---- menú clic derecho ----
+    def cambiar_url():
+        u = pedir_url()
+        if u:
+            cfg["url"] = u
+            guardar_config(cfg)
+            actualizar()
+
+    menu = tk.Menu(raiz, tearoff=0)
+    menu.add_command(label="Nota Flotante v%s" % APP_VERSION, state="disabled")
+    menu.add_separator()
+    menu.add_command(label="Actualizar datos ahora", command=actualizar)
+    menu.add_command(label="Buscar actualizaciones del programa", command=lambda: revisar_update(True))
+    menu.add_separator()
+    menu.add_command(label="Alternar Siempre encima", command=alternar_encima)
+    menu.add_command(label="Mover barra arriba", command=lambda: mover_barra("arriba"))
+    menu.add_command(label="Mover barra abajo", command=lambda: mover_barra("abajo"))
+    menu.add_command(label="Minimizar", command=minimizar)
+    menu.add_separator()
+    menu.add_command(label="Cambiar enlace de la hoja", command=cambiar_url)
+    menu.add_command(label="Cerrar", command=salir)
+    raiz.bind_all("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+
+    # ---- arranque ----
+    try:
+        raiz.attributes("-alpha", float(cfg["transparencia"]))
+    except Exception:
+        pass
+    dibujar(["Cargando...", "", ""], [["", ""]])
+    aplicar_modo_ventana()
+    ciclo()
+    ciclo_update()
+    raiz.mainloop()
+    candado.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # Guarda el error en un archivo para poder ver qué pasó
+        import traceback
+
+        try:
+            with open(os.path.join(CARPETA, "error.log"), "a", encoding="utf-8") as f:
+                f.write("\n--- %s ---\n" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
